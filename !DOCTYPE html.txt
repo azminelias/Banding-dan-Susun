@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Head-Tilting Math Game - Banding & Susun</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary: #4cc9f0;
+            --secondary: #4895ef;
+            --accent: #f72585;
+            --correct: #4caf50;
+            --wrong: #f44336;
+            --bg: #f0f4f8;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-x: hidden;
+        }
+
+        #game-container {
+            width: 90%;
+            max-width: 800px;
+            text-align: center;
+            padding: 20px;
+        }
+
+        /* Video Feed Setup */
+        .video-wrapper {
+            position: relative;
+            width: 320px;
+            height: 240px;
+            margin: 10px auto;
+            border-radius: 15px;
+            overflow: hidden;
+            border: 4px solid var(--secondary);
+            transform: scaleX(-1); /* Mirror view */
+        }
+
+        canvas { position: absolute; left: 0; top: 0; }
+
+        /* UI Elements */
+        .header { background: white; width: 100%; padding: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .stats { display: flex; justify-content: space-around; font-weight: bold; font-size: 1.2rem; }
+
+        .question-card {
+            background: white;
+            padding: 30px;
+            border-radius: 20px;
+            margin-top: 20px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.05);
+        }
+
+        .options-container {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 30px;
+            gap: 20px;
+        }
+
+        .option {
+            flex: 1;
+            padding: 20px;
+            border: 5px solid #ddd;
+            border-radius: 15px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+
+        .option.selected { border-color: var(--accent); background-color: #ffe5f0; transform: scale(1.05); }
+        .option.correct { background-color: var(--correct); color: white; border-color: #2e7d32; }
+        .option.wrong { background-color: var(--wrong); color: white; border-color: #c62828; }
+
+        /* Icons for Guidance */
+        .tilt-guide {
+            display: flex;
+            justify-content: space-between;
+            font-size: 2rem;
+            margin-top: 10px;
+        }
+
+        #feedback { height: 30px; margin-top: 15px; font-weight: bold; font-size: 1.2rem; }
+        
+        .loading { font-size: 1.5rem; color: var(--secondary); margin-top: 50px; }
+        
+        /* Progress Bar */
+        #progress-bar { width: 100%; height: 10px; background: #ddd; border-radius: 5px; margin-top: 10px; }
+        #progress-fill { height: 100%; background: var(--primary); width: 0%; transition: 0.3s; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>Math-Tilt: Banding & Susun 🔟</h1>
+    <div class="stats">
+        <span>Soalan: <span id="q-num">1</span>/36</span>
+        <span>Skor: <span id="score">0</span></span>
+    </div>
+    <div id="progress-bar"><div id="progress-fill"></div></div>
+</div>
+
+<div id="game-container">
+    <div class="video-wrapper">
+        <video id="input_video" style="display:none"></video>
+        <canvas id="output_canvas" width="320" height="240"></canvas>
+    </div>
+    <p id="status-text">Memulakan AI... Sila tunggu.</p>
+
+    <div class="tilt-guide">
+        <span>⬅️ A</span>
+        <span>Angguk (OK) 🆗</span>
+        <span>B ➡️</span>
+    </div>
+
+    <div class="question-card" id="main-ui">
+        <h2 id="instruction">Sedia?</h2>
+        <div class="options-container">
+            <div id="opt-a" class="option">A</div>
+            <div id="opt-b" class="option">B</div>
+        </div>
+        <div id="feedback"></div>
+    </div>
+</div>
+
+<script>
+/**
+ * KONFIGURASI DATA SOALAN (36 SOALAN)
+ */
+const questions = [
+    // Bahagian A: Banding (18 soalan)
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '4,285', b: '4,582', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '7,102', b: '7,012', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '9,999', b: '10,000', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '3,450', b: '3,540', ans: 'A' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '1,203', b: '1,230', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '6,606', b: '6,066', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '8,741', b: '8,714', ans: 'A' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '2,300', b: '2,030', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '5,555', b: '5,505', ans: 'A' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '4,123', b: '4,321', ans: 'A' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '7,890', b: '7,980', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '1,001', b: '1,100', ans: 'A' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '6,742', b: '6,472', ans: 'A' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '3,333', b: '3,330', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '8,008', b: '8,800', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '9,215', b: '9,125', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH BESAR?', a: '4,040', b: '4,400', ans: 'B' },
+    { type: 'compare', q: 'Mana LEBIH KECIL?', a: '2,560', b: '2,506', ans: 'B' },
+
+    // Bahagian B: Susun (18 soalan)
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '1200, 1300, 1400', b: '1400, 1300, 1200', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '9000, 8000, 7000', b: '7000, 8000, 9000', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '4521, 4522, 4523', b: '4523, 4522, 4521', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '3100, 3050, 3000', b: '3000, 3050, 3100', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '80, 800, 8000', b: '8000, 800, 80', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '5640, 5600, 5500', b: '5500, 5600, 5640', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '111, 1111, 11111', b: '1111, 111, 11', ans: 'A' }, // Nota: Hingga 10k sahaja tapi logic sama
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '9800, 9700, 9600', b: '9600, 9700, 9800', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '2345, 2346, 2347', b: '2347, 2346, 2345', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '10000, 5000, 1000', b: '1000, 5000, 10000', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '6010, 6020, 6030', b: '6030, 6020, 6010', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '4400, 4040, 4004', b: '4004, 4040, 4400', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '7250, 7520, 7550', b: '7550, 7520, 7250', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '2020, 2010, 2000', b: '2000, 2010, 2020', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '500, 5000, 5005', b: '5005, 5000, 500', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '8888, 888, 88', b: '88, 888, 8888', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENAIK:', a: '1340, 1350, 1360', b: '1360, 1350, 1340', ans: 'A' },
+    { type: 'order', q: 'Susun TERTIB MENURUN:', a: '7777, 7707, 7077', b: '7077, 7707, 7777', ans: 'A' }
+];
+
+let currentQ = 0;
+let score = 0;
+let selectedOption = null;
+let isLocked = false;
+let headStatus = "center"; // center, left, right, nod
+
+// Elemen DOM
+const videoElement = document.getElementById('input_video');
+const canvasElement = document.getElementById('output_canvas');
+const canvasCtx = canvasElement.getContext('2d');
+const optA = document.getElementById('opt-a');
+const optB = document.getElementById('opt-b');
+const feedback = document.getElementById('feedback');
+
+/**
+ * LOGIK PENGESANAN WAJAH (AI)
+ */
+const faceMesh = new FaceMesh({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`,
+});
+
+faceMesh.setOptions({
+    maxNumFaces: 1,
+    refineLandmarks: true,
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+});
+
+faceMesh.onResults(onResults);
+
+function onResults(results) {
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+    if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+        const landmarks = results.multiFaceLandmarks[0];
+        
+        // Titik rujukan: Hidung (1), Mata Kiri (33), Mata Kanan (263)
+        const nose = landmarks[1];
+        const leftEye = landmarks[33];
+        const rightEye = landmarks[263];
+
+        // 1. Logik Condong (Tilt) - Berdasarkan perbezaan ketinggian mata
+        const eyeDiff = leftEye.y - rightEye.y;
+        
+        if (eyeDiff > 0.05) {
+            updateSelection('A');
+            document.getElementById('status-text').innerText = "Condong Kiri: Memilih A";
+        } else if (eyeDiff < -0.05) {
+            updateSelection('B');
+            document.getElementById('status-text').innerText = "Condong Kanan: Memilih B";
+        }
+
+        // 2. Logik Angguk (Nod) - Pergerakan hidung atas/bawah yang drastik
+        // Ringkasan: Jika hidung turun bawah threshold tertentu, sahkan jawapan.
+        if (nose.y > 0.65 && selectedOption && !isLocked) {
+            checkAnswer();
+        }
+    }
+    canvasCtx.restore();
+}
+
+const camera = new Camera(videoElement, {
+    onFrame: async () => {
+        await faceMesh.send({image: videoElement});
+    },
+    width: 320,
+    height: 240
+});
+camera.start();
+
+/**
+ * LOGIK PERMAINAN
+ */
+function updateSelection(choice) {
+    if (isLocked) return;
+    selectedOption = choice;
+    optA.classList.toggle('selected', choice === 'A');
+    optB.classList.toggle('selected', choice === 'B');
+}
+
+function loadQuestion() {
+    if (currentQ >= questions.length) {
+        endGame();
+        return;
+    }
+
+    isLocked = false;
+    selectedOption = null;
+    const qData = questions[currentQ];
+    
+    document.getElementById('instruction').innerText = qData.q;
+    optA.innerText = qData.a;
+    optB.innerText = qData.b;
+    optA.className = 'option';
+    optB.className = 'option';
+    feedback.innerText = "";
+    
+    document.getElementById('q-num').innerText = currentQ + 1;
+    document.getElementById('progress-fill').style.width = `${((currentQ)/36)*100}%`;
+}
+
+function checkAnswer() {
+    isLocked = true;
+    const qData = questions[currentQ];
+    const correct = qData.ans;
+
+    if (selectedOption === correct) {
+        score++;
+        document.getElementById('score').innerText = score;
+        feedback.innerText = "✅ BETUL! Hebat!";
+        feedback.style.color = "green";
+        document.getElementById(`opt-${selectedOption.toLowerCase()}`).classList.add('correct');
+    } else {
+        feedback.innerText = `❌ SALAH! Jawapan betul ialah ${correct}`;
+        feedback.style.color = "red";
+        document.getElementById(`opt-${selectedOption.toLowerCase()}`).classList.add('wrong');
+    }
+
+    // Tunggu 2 saat sebelum soalan seterusnya
+    setTimeout(() => {
+        currentQ++;
+        loadQuestion();
+    }, 2000);
+}
+
+function endGame() {
+    let tahap = "";
+    if (score >= 30) tahap = "Cemerlang! 🌟";
+    else if (score >= 20) tahap = "Baik! 👍";
+    else tahap = "Perlu Bimbingan. 💪";
+
+    document.getElementById('main-ui').innerHTML = `
+        <h2>Tamat Permainan!</h2>
+        <p style="font-size: 2rem">Skor Anda: ${score} / 36</p>
+        <h3>Tahap: ${tahap}</h3>
+        <button onclick="location.reload()" style="padding:15px; font-size:1.2rem; cursor:pointer">Main Semula</button>
+    `;
+}
+
+// Mula soalan pertama
+loadQuestion();
+
+</script>
+</body>
+</html>
